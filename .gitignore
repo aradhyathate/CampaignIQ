@@ -1,0 +1,12 @@
+.env
+**/.env
+.venv/
+**/__pycache__/
+*.py[cod]
+
+/smoke_output.csv
+/code.zip
+/chat_transcript.zip
+/log.txt
+/code/evaluation/traces/
+/code/evaluation/usage_summary.json
