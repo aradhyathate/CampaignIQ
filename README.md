@@ -1,137 +1,97 @@
-# HackerRank Orchestrate - December 2026
+Orchestrate Campaign Allocation & Creative Intelligence Agent
+1. Overview
+A hybrid deterministic + Google Gemini multimodal AI agent built for the HackerRank Orchestrate — December 2026 ("Are the Campaigns Working?") challenge. Given 500 campaign budget-review requests across 30 clients, the system retrieves as_of-filtered evidence from 8 SQLite databases and 30 campaign briefs, computes exact primary and secondary metrics, solves multi-constraint budget allocations, inspects ad images and video segments with Gemini when creative details matter, verifies every output against the submission contract, and audits all 500 decisions with a 3-pillar evaluator.
 
-## Are the Campaigns Working?
+2. Problem Statement & Motivation
+Marketing agency budget reviews require balancing competing objectives (cost_per_outcome, max_confirmed_outcomes, net_value), strict secondary metric limits (e.g., return rate <= 8%, uninstall rate <= 10%), multi-level spend caps (budget_usd, scope.max_spend_usd, ad_limits.max_spend_usd), temporal reporting cutoffs (as_of, reported_on, settles_on), and subtle traps such as funnel vs outcome stages or ineligible scopes. Pure LLM solutions hallucinate arithmetic or leak post-cutoff data; pure rule scripts miss unstructured creative, video-timestamp, and A/B test-design nuances.
 
-Build an agent that tells a marketing agency where to spend its clients’ remaining campaign budgets.
+3. Proposed Solution & Differentiation
+Zero-Hallucination Deterministic Grounding: All SQLite queries, as_of cutoff filtering, stage == 'outcome' filtering, secondary-limit checks, and multi-cap budget optimization are executed deterministically in Python before the LLM reasons.
+Conditional Multimodal Inspection: media_inspector.py extracts .jpg images and .mp4 keyframes (opening + video_segment_metrics timestamp windows) via OpenCV only when the request or video metrics involve creative analysis, minimizing token cost.
+Structured Schema Enforcement & Self-Verification: Gemini outputs are constrained via Pydantic response_schema (AgentSynthesisOutput), then audited by verifier.py for budget reconciliation (sum(allocations) + unallocated == budget_usd), as_of citation validity, and compact single-line JSON formatting.
+Model Tiering: Routes standard requests to gemini-2.5-flash and multimodal/A/B-heavy requests to gemini-2.5-pro (configurable via .env).
+4. Key Features & Capabilities
+Strict as_of temporal filtering (delivery_date <= as_of, reported_on <= as_of, effective_on <= as_of, and settles_on > as_of -> pending).
+Global multi-cap allocation optimizer supporting cost_per_outcome, max_confirmed_outcomes, and net_value (including per-ad signed contributions and multi-ad funding within a scope when ad_limits bind).
+Completed A/B test reconstruction (arm pooling, isolation check, primary/secondary evaluation) and proposed test budget/deadline feasibility math.
+Per-case JSON trace logging (code/evaluation/traces/<case_id>.json) and automated token/cost accounting (code/evaluation/usage_report.md).
+Full-run 3-pillar evaluator (code/evaluation/evaluation.md) grading Evidence, Reasoning, and Decision for all 500 scored cases.
+5. System Architecture & Workflow
+Data Layer (data/): db_client.py loads as_of-filtered records from all 8 SQLite databases; brief_loader.py caches the 30 markdown briefs; media_inspector.py extracts image/video frames.
+Deterministic Engine (engine/): metrics.py computes decision_metrics_json; optimizer.py computes optimal allocations_json and unallocated_budget_usd; ab_analyzer.py pools ab_tests and evaluates test feasibility.
+Agent Layer (agent/): orchestrator.py combines deterministic context + conditional visuals, calls Gemini (google-genai) with exponential backoff retries, falls back deterministically if offline, and validates via verifier.py.
+Evaluation Layer (evaluation/): checks.py and main.py audit output.csv and traces to generate evaluation.md and usage_report.md.
+6. Technologies & Tools Used
+Language: Python 3.13
+LLM SDK: google-genai (Google Gemini gemini-2.5-flash / gemini-2.5-pro)
+Validation & Schemas: pydantic
+Multimodal Processing: opencv-python (cv2), pillow (PIL)
+Storage: sqlite3 (read-only URI mode), CSV, JSON
+Testing: pytest
+7. Gemini Integration & Configuration
+Uses the official google-genai SDK (genai.Client(api_key=GEMINI_API_KEY)).
+Reads GEMINI_API_KEY from environment variables or code/.env via python-dotenv.
+Uses response_mime_type="application/json" and response_schema=AgentSynthesisOutput with temperature=0.1 and 3-attempt exponential backoff.
+Nondeterminism & Cost Note: Deterministic metrics and allocations are 100% reproducible; Gemini synthesis (rationale, creative_recommendations_json, comparisons_json prose) has minor run-to-run phrasing variance even at temperature=0.1. Exact token counts and estimated costs for the run are recorded in evaluation/usage_report.md.
+8. Project Structure
+code/
+├── main.py                     # CLI entry point -> ../output.csv
+├── config.py                   # Paths, env vars, model routing & pricing
+├── requirements.txt            # Python dependencies
+├── .env.example                # Environment variable template
+├── README.md                   # Solution documentation
+├── data/
+│   ├── db_client.py            # Read-only SQLite client with as_of cutoff
+│   ├── brief_loader.py         # Campaign brief markdown loader
+│   └── media_inspector.py      # Image & video keyframe extractor
+├── engine/
+│   ├── metrics.py              # Primary/secondary metric & status engine
+│   ├── optimizer.py            # Multi-constraint budget allocator
+│   └── ab_analyzer.py          # A/B comparison & test feasibility engine
+├── agent/
+│   ├── orchestrator.py         # Gemini multimodal agent & fallback
+│   ├── prompts.py              # Pydantic output schema & system prompt
+│   ├── verifier.py             # Budget, citation & JSON contract verifier
+│   └── trace_logger.py         # Trace writer & token/cost aggregator
+├── evaluation/
+│   ├── main.py                 # Evaluator CLI -> evaluation.md & usage_report.md
+│   ├── checks.py               # Evidence, Reasoning, Decision checks
+│   ├── evaluation.md           # 500-case verdict report
+│   └── usage_report.md         # Token & cost report
+└── tests/
+    └── test_samples.py         # Regression suite against 37 worked samples
+9. Prerequisites & Dependencies
+Python 3.10+
+Install dependencies from the repository root:
+pip install -r code/requirements.txt
+10. Environment Variable Configuration
+Copy code/.env.example to code/.env and set your Gemini API key:
 
-Across 30 client campaigns, decide which ads to fund, where to run them, and how much to spend. Use each client’s goal, the metric they need to protect, and the evidence available at the decision date.
+GEMINI_API_KEY=your_actual_gemini_api_key
+GEMINI_MODEL_FAST=gemini-2.5-flash
+GEMINI_MODEL_REASONING=gemini-2.5-pro
+MAX_WORKERS=4
+REQUEST_TIMEOUT_SEC=60
+Never commit .env or include API keys in submission archives.
 
-Inspect the copy, image, or video when it could change your recommendation. Use completed A/B comparisons to explain what the evidence supports, or propose a future test when the client needs more evidence.
+11. How to Run the Agent & Evaluator
+From the repository root:
 
-Read [`problem_statement.md`](./problem_statement.md) for the complete challenge contract.
+# 1. Generate output.csv for all 500 scored requests (uses Gemini when GEMINI_API_KEY is set)
+python code/main.py
 
----
+# Optional: run deterministic offline mode without API calls
+python code/main.py --offline
 
-## Quick Start
+# 2. Run the 3-pillar evaluator and generate evaluation/evaluation.md + evaluation/usage_report.md
+python code/evaluation/main.py
+12. Testing Instructions
+Run the pytest suite (verifies 37/37 exact allocation & unallocated budget matches against dataset/sample_output.csv, media extraction, verifier repairs, and end-to-end evaluation):
 
-Clone the repository and open it at the root.
-
-```bash
-git clone https://github.com/interviewstreet/hackerrank-orchestrate-december26.git
-cd hackerrank-orchestrate-december26
-```
-
-Start your AI coding tool from the repository root. Follow the per-turn logging format in [`AGENTS.md`](./AGENTS.md).
-
-Build your agent and evaluator in `code/`. Use the Python starter files or another language, and document your setup and run commands in your solution README.
-
-- Read the supplied files in `dataset/` and use the sample requests and worked plans to check your implementation.
-- Generate one campaign plan for each request in `dataset/marketing_requests.csv`. Write the generated file to `output.csv` in the repository root.
-- Run your evaluator on the agent traces for the scored requests and include the results in `code.zip`.
-
-After implementing the Python starter, run it with the command below.
-
-```bash
-python3 code/main.py
-```
-
-The blank template at [`dataset/output.csv`](./dataset/output.csv) shows the required header. Submit the `output.csv` generated at the repository root.
-
----
-
-## Dataset
-
-The supplied performance figures are synthetic. Each request is a separate client decision from the campaign archive. Use `case_id` to find the evidence for that request and `campaign_id` to find the shared brief.
-
-| File or folder | Contents |
-| --- | --- |
-| [`marketing_requests.csv`](./dataset/marketing_requests.csv) | 500 scored requests with decision dates, budgets, and metric rules |
-| [`sample_marketing_requests.csv`](./dataset/sample_marketing_requests.csv) | 37 sample requests |
-| [`sample_output.csv`](./dataset/sample_output.csv) | 37 worked plans matched to the sample requests by `case_id` |
-| [`campaign_briefs/`](./dataset/campaign_briefs/) | Goals, target audiences, success criteria, budgets, and deadlines for 30 campaigns |
-| [`ads.sqlite`](./dataset/ads.sqlite) | Client and competitor ad copy, call-to-action labels, and media paths |
-| [`media/`](./dataset/media/) | Creative assets referenced in the ad catalog |
-| [`case_scopes.sqlite`](./dataset/case_scopes.sqlite) | Markets, audiences, placements, eligibility, and scope caps |
-| [`delivery_report.sqlite`](./dataset/delivery_report.sqlite) | Ads that ran, delivery dates, impressions, engagement, and spend |
-| [`outcome_reports.sqlite`](./dataset/outcome_reports.sqlite) | Funnel counts and qualifying outcomes by reporting date |
-| [`secondary_reports.sqlite`](./dataset/secondary_reports.sqlite) | Secondary metric counts, denominators, and observation windows |
-| [`ad_limits.sqlite`](./dataset/ad_limits.sqlite) | Ad-specific spending and fulfillment limits |
-| [`ab_tests.sqlite`](./dataset/ab_tests.sqlite) | Completed A/B comparisons and the deliveries assigned to each arm |
-| [`video_segment_metrics.sqlite`](./dataset/video_segment_metrics.sqlite) | Playback and CTA engagement by timestamp range for selected videos |
-| [`output.csv`](./dataset/output.csv) | Blank submission template |
-
-See the [problem statement](problem_statement.md#input) for how to use the request fields and reporting cutoff.
-
----
-
-## Output
-
-Write `output.csv` with these columns in this exact order.
-
-```text
-case_id,allocations_json,unallocated_budget_usd,decision_metrics_json,creative_recommendations_json,comparisons_json,evidence_refs_json,rationale
-```
-
-Include exactly 500 data rows, one per scored `case_id`. Each plan gives the recommended ad variants, scopes, and amounts, plus the unallocated budget, supporting metrics and citations, and a brief rationale. Include a creative recommendation or A/B comparison where the request calls for one.
-
-Each `_json` column holds a JSON array of objects. Use `[]` for an empty array, `null` for a pending or undefined value, and `0` for a measured zero. Use the [JSON field guide](./dataset/output_json.md) as references.
-
----
-
-## Evaluation
-
-Scoring considers whether each plan uses eligible ads and placements, reconciles to the request budget, and supports the client’s objective and secondary limit. It also considers whether the metrics, creative recommendations, comparison findings or test proposals, citations, and rationale follow from the evidence available by `as_of`.
-
-Build and run an evaluator on your agent’s full scored run. Check how the agent retrieved evidence, reasoned about the available results, and reached its final decision. Include the following files in `code.zip`.
-
-```text
-evaluation/evaluation.md
-evaluation/usage_report.md
-```
----
-
-## Chat Transcript
-
-Keep an append-only `log.txt` beside `AGENTS.md`. Each turn should include `User Prompt`, `Agent Response Summary`, `Actions`, and `Context`. Mark any summaries, omissions, and redactions. Follow the [development transcript format](./AGENTS.md#development-transcript).
-
-Export the coding-agent sessions you used to build the solution into `agent-trace.zip`. Put it alongside `log.txt` at the root of `chat_transcript.zip`. Follow the [trace export instructions](./agent_trace_instructions.md).
-
-```text
-chat_transcript.zip
-├── log.txt
-└── agent-trace.zip
-```
-
----
-
-## Packaging and Submission
-
-| Item | Description |
-| --- | --- |
-| `code.zip` | Runnable agent, evaluator, and tools, plus prompts, dependencies, configuration templates, a solution README, scored agent traces, and both evaluation reports |
-| `output.csv` | Generated campaign plans for the 500 scored requests |
-| `chat_transcript.zip` | Development log and exported coding-agent session traces |
-
-Include setup instructions and commands to reproduce `output.csv` and the evaluator results in your solution README. Explain how your agent uses comparisons, how your evaluator reviews decisions, and any nondeterminism that affects reproducibility.
-
-From the repository root, archive the contents of `code/` so the reports land at `evaluation/evaluation.md` and `evaluation/usage_report.md` inside the ZIP. Follow the [Code ZIP instructions](SUBMISSION.md#code-zip) to exclude local files, and move any earlier `code.zip` aside before packaging.
-
-**macOS and Linux**
-
-```bash
-(cd code && zip -r ../code.zip . -x '__pycache__/*' '*/__pycache__/*' '.venv/*' '*/.venv/*' 'node_modules/*' '*/node_modules/*')
-```
-
-**Windows PowerShell**
-
-```powershell
-Compress-Archive -Path .\code\* -DestinationPath .\code.zip
-```
-
-### Submit with Orchestrate MCP
-
-1. Open the [December challenge](https://www.hackerrank.com/contests/hackerrank-orchestrate-december26/challenges/are-the-campaigns-working), click **Setup MCP**, and follow the instructions for your coding assistant. If prompted, sign in with the HackerRank account you registered with and authorize the connection.
-2. Open this repository in your assistant. When your solution is ready, ask **“Help me prepare my December Orchestrate submission.”** Your assistant can check the live requirements and help prepare `code.zip`, `output.csv`, and `chat_transcript.zip` using [SUBMISSION.md](SUBMISSION.md).
-3. Review the files, then ask **“Upload my prepared files and ask me before final submission.”** Check the file list and any warnings before confirming. After final submission, complete the AI interview before its deadline.
-
-You can also upload directly on the challenge page. See [Step 3 · Submit your work](https://help.hackerrank.com/articles/3728112689-hackerrank-orchestrate?lang=en#step-3-submit-your-work) for both options.
+python -m pytest code/tests/test_samples.py -v
+13. How Comparisons & Evaluation Work
+A/B Comparisons: ab_analyzer.py groups ab_tests deliveries visible by as_of per comparison_id and arm_id, pools stage='outcome' and secondary counts, checks whether changed_element isolates a single variable, and feeds the exact arm metrics to Gemini.
+Evaluator: evaluation/checks.py independently re-queries the SQLite databases at as_of and grades every row in output.csv on Evidence (valid as_of source_ids), Reasoning (exact secondary-limit checks, valid comparison_ids, non-empty rationale), and Decision (eligibility, secondary limit, scope.max_spend_usd, ad_limits.max_spend_usd, and budget reconciliation).
+14. Known Limitations & Future Improvements
+Without GEMINI_API_KEY configured, --offline mode populates deterministic metrics, allocations, and A/B summaries, but leaves creative_recommendations_json empty ([]) and uses template rationales.
+Future improvements include adding an automated second-pass Gemini judge for qualitative rationale scoring and caching extracted video frames across cases sharing the same ad_id.
